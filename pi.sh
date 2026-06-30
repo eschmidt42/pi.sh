@@ -124,18 +124,18 @@ container_name="pi-${repo_slug}-$$"
 seed_file() {
     local rel="$1" dest="$2" mode="${3:-}"
     local host="${HOME}/.pi/agent/${rel}"
-    
+
     [[ -f "$host" ]] || return 0
-    
+
     if podman run --rm \
         -v "${vol_name}:/data" \
-        busybox test -f "/data/${dest}" 2>/dev/null; then 
+        busybox test -f "/data/${dest}" 2>/dev/null; then
         return 0
     fi
-    
+
     local resolved tmpdir source_path="$host"
     resolved="$(readlink -f "$host" 2>/dev/null || echo "")"
-    
+
     if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
         tmpdir="$(mktemp -d)"; TMPS+=("$tmpdir")
         cp "$resolved" "$tmpdir/${dest}"
@@ -144,27 +144,27 @@ seed_file() {
     else
         echo "Seeding ${rel}..."
     fi
-    
+
     podman run --rm \
         -v "${vol_name}:/data" \
         -v "${source_path}:/seed/${dest}:ro" \
         busybox cp "/seed/${dest}" "/data/${dest}" \
         || { echo "Seeding failed" >&2; exit 1; }
-    
+
     if [[ -n "$mode" ]]; then
         podman run --rm \
             -v "${vol_name}:/data" \
             busybox chmod "$mode" "/data/${dest}"
     fi
-    
+
 }
 
 seed_dir() {
     local rel="$1" dest="$2"
     local host="${HOME}/.pi/agent/${rel}"
-    
+
     [[ -d "$host" ]] || return 0
-    
+
     if podman run --rm \
         -v "${vol_name}:/data" \
         busybox test -d "/data/${dest}" 2>/dev/null; then
@@ -173,7 +173,7 @@ seed_dir() {
 
     local resolved tmpdir source_path="$host"
     resolved="$(readlink -f "$host" 2>/dev/null || echo "")"
-    
+
     if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
         tmpdir="$(mktemp -d)"; TMPS+=("$tmpdir")
         cp -R "$resolved" "$tmpdir/${dest}"

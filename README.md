@@ -37,7 +37,7 @@ with a `config.yaml` like [this one](./config.yaml).
 
 ### 3. Prepare `pi`
 
-If not already done, add `~/.pi/agent/models.json` and `~/.pi/agent/settings.json`. 
+If not already done, add `~/.pi/agent/models.json` and `~/.pi/agent/settings.json`.
 
 This [`models.json`](./models.json) plays nicely with the above config.yaml, if you are in need of one. You may use this as a starting point for [`settings.json`](./settings.json).
 
@@ -71,8 +71,8 @@ bash ./pi.sh
 --memory 2g
 --cpus 2
 --ulimit nofile=4096:8192
---ulimit nproc=256:512    
---ulimit core=0:0       
+--ulimit nproc=256:512
+--ulimit core=0:0
 ```
 
 Note that this is capability / filesystem / resource isolation only, not network egress filtering.
@@ -106,7 +106,7 @@ Both variables will be filled from the command line and the context from the loc
 
 ### `pi` arguments
 
-If you want to pass specific arguments to `pi` when using `pi.sh` you can use `--`, e.g. 
+If you want to pass specific arguments to `pi` when using `pi.sh` you can use `--`, e.g.
 
 ```bash
 bash pi.sh -- myfavoritemodel
@@ -181,6 +181,22 @@ podman container prune -f
 podman volume rm pish_pi-agent-home
 bash ./pi.sh --rebuild-full
 ```
+
+### git hooks
+
+A basic `.pre-commit-config.yaml` is provided. Install via
+
+```bash
+prek install
+```
+
+or
+
+```bash
+pre-commit install
+```
+
+depending on which tool you favor.
 
 ### Extending the list of supported api keys
 
