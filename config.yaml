@@ -1,0 +1,40 @@
+healthCheckTimeout: 300
+logLevel: info
+
+# Unload models after 5 minutes of inactivity to free RAM
+globalTTL: 900
+
+# Reusable shortcuts
+macros:
+  "llama-server": "llama-server --port ${PORT} -ngl 99 --jinja --flash-attn on --no-context-shift --fit off"
+  "models_dir": "${env.HOME}/.cache/huggingface/hub"
+
+models:
+  "gemma-4-31b":
+    name: "Gemma 4 31B IT (Q4_K_M)"
+    cmd: |
+      ${llama-server}
+      -m ${models_dir}/models--unsloth--gemma-4-31B-it-GGUF/snapshots/8906b3db2e669a0b1d6293c315d3f9fbf934a86d/gemma-4-31B-it-Q4_K_M.gguf
+      --ctx-size 49152
+      --cache-type-k q8_0
+      --cache-type-v q8_0
+    aliases:
+      - "gemma4:31b"
+    capabilities:
+      in: [text,image]
+      out: [text]
+      context: 49152
+  "qwen-3.6-27b":
+    name: "Qwen 3.6 27B (Q4_K_M)"
+    cmd: |
+      ${llama-server}
+      -m ${models_dir}/models--unsloth--Qwen3.6-27B-GGUF/snapshots/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/Qwen3.6-27B-Q4_K_M.gguf
+      --ctx-size 49152
+      --cache-type-k q8_0
+      --cache-type-v q8_0
+    aliases:
+      - "qwen3.6:27b"
+    capabilities:
+      in: [text,image]
+      out: [text]
+      context: 49152

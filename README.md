@@ -1,26 +1,63 @@
-# pish - a **pi** **sh**ell-wrapped sandbox
+# `pi.sh` - a pi shell-wrapped sandbox
 
-> Wraps the `pi` agent harness in a podman container using a bash script.
+> Wraps the `pi` agent harness in a podman container using a bash script such that it can talk to a `llama-swap` process running on bare metal and external LLM API providers like mistral.
 
 ## Requirements
 
-- podman
-- bash >= 4
-- node
+- `podman`
+- `bash` >= 4
+- `node`
+- `llama.cpp`
+- `llama-swap`
 
 ## Usage
 
-Build you container, if it not already exists, and start pi in it with
+### 1. Download Models
+
+In this example we'll use gemma 4 31b and qwen3.6 27b from huggingface. You may download others but then also update the config files mentioned below.
+
+To download the models run
+
+```bash
+llama-cli -hf unsloth/gemma-4-31B-it-GGUF:Q4_K_M
+llama-cli -hf unsloth/Qwen3.6-27B-GGUF:Q4_K_M
+```
+
+By default those should appear in `~/.cache/huggingface/hub`. If that's not the case check the content of the following environment variables, one of them may be set to something else: `LLAMA_CACHE`, `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME` (note that they are listed in the order of their priority).
+
+### 2. Start the llm server for `pi` to talk to - `llama-swap`
+
+Start `llama-swap` using
+
+```bash
+llama-swap --config ~/.config/llama-swap/config.yaml --listen 0.0.0.0:8080
+```
+
+with a `config.yaml` like [this one](./config.yaml).
+
+### 3. Prepare `pi`
+
+If not already done, add `~/.pi/agent/models.json` and `~/.pi/agent/settings.json`. 
+
+This [`models.json`](./models.json) plays nicely with the above config.yaml, if you are in need of one. You may use this as a starting point for [`settings.json`](./settings.json).
+
+If you want `pi` to also have some skills or default prompts you also want to fill int `~/.pi/agent/skills/` and `~/.pi/agent/prompts/`. But those are not critical here.
+
+`~/.pi/agent/auth.json` is relevant to talk to LLM API providers. See the dedicated [section below](#api-keys-via-macos-keychain)
+
+### 4. Build and run `pi` inside the container
+
+Run
 
 ```bash
 bash ./pi.sh
 ```
 
-## Features
+## Features of `pi.sh`
 
 ### `--sandbox` / `--no-sandbox`
 
-`--sandbox` applies the following [`podman run` flags](https://docs.podman.io/en/stable/markdown/podman-run.1.html)
+`--sandbox` applies the following [`podman run` flags](https://docs.podman.io/en/stable/markdown/podman-run.1.html):
 
 ```bash
 --cap-drop ALL
@@ -75,6 +112,8 @@ If you want to pass specific arguments to `pi` when using `pi.sh` you can use `-
 bash pi.sh -- myfavoritemodel
 ```
 
+`pi` flag also work.
+
 ### API Keys via macOS Keychain
 
 API keys are provided to `pi` from the macOS keychain via environment variables like
@@ -83,9 +122,9 @@ API keys are provided to `pi` from the macOS keychain via environment variables 
 MISTRAL_API_KEY=... bash /path/to/pi.sh
 ```
 
-This prevents them being written to the terminal history or them lying around in an `.env` file in the workspace.
+This prevents them being written to the terminal history or them lying around in an `.env` file in the workspace for the agent to read.
 
-For this route, first you need to create your relevant api key entry, like
+For this keychain route, first you need to create your relevant api key entry, like
 
 ```bash
 security add-generic-password -a "$USER" -s "MISTRAL_API_KEY" -w
@@ -107,7 +146,7 @@ In order for `pi` to use that api key `~/.pi/agent/auth.json` should look like
 }
 ```
 
-Note: For this to work it is important that the `"key"` entry is just the name of the key with a `$` in front. So what you manage via `security`, what you add to `auth.json` and pass as the env var needs to match.
+Note: For this to work, it is important that the `"key"` entry is just the name of the key with a `$` in front. So what you manage via `security`, what you add to `auth.json` and pass as the env var needs to match.
 
 Then, in this repo, the full command would look something like
 

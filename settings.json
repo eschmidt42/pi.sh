@@ -1,0 +1,10 @@
+{
+  "defaultModel": "gemma-4-31b",
+  "defaultProvider": "llamaswap",
+  "defaultThinkingLevel": "medium",
+  "lastChangelogVersion": "0.78.0",
+  "packages": [
+    "npm:@upstash/context7-pi"
+  ],
+  "enableInstallTelemetry": false
+}
