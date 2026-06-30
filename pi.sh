@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Pi — Start the containerized Pi agent, following official containerization guidance.
 
-# SCRIPT_DIR points to the store path where pi.sh files live.
+# SCRIPT_DIR points to the store path where pi.sh related files live.
 SCRIPT_DIR=/Users/eric/PetProjects/pi-sandbox
 
 WORKSPACE_DIR="${WORKSPACE:-$(pwd)}"
@@ -72,15 +72,6 @@ case "$1" in
 esac
 shift
 done
-
-compose_files=( -f "$SCRIPT_DIR/docker-compose.yml" )
-if [[ "$sandbox" == "1" ]]; then
-    if [[ ! -f "$SCRIPT_DIR/docker-compose.sandbox.yml" ]]; then
-        echo "Error: --sandbox requested but sandbox compose file not found." >&2
-        exit 1
-    fi
-    compose_files+=( -f "$SCRIPT_DIR/docker-compose.sandbox.yml" )
-fi
 
 project_name="pish"
 vol_name="${project_name}_pi-agent-home"
@@ -246,17 +237,26 @@ if ! podman run --rm -v "${vol_name}:/data" busybox test -f /data/.context7-inst
 
 fi
 
-# Resolve the host gateway IP for --add-host.
-# On macOS, Podman's gvproxy uses 192.168.127.254 for host.containers.internal,
-# but --add-host ...:host-gateway fails because Podman can't resolve it at
-# container creation time. We resolve the actual IP from the default network.
-# host_gw_ip="$(podman network inspect -f '{{range .Subnets}}{{.Gateway}}{{end}}' podman 2>/dev/null || echo "192.168.127.2")"
+# Seed auth.json (references only — real keys come via env vars).
+if [[ -f "${HOME}/.pi/agent/auth.json" ]]; then
+  vol_name="${project_name}_pi-agent-home"
+  if ! podman run --rm -v "${vol_name}:/data" busybox test -f /data/auth.json 2>/dev/null; then
+    resolved="$(readlink -f "${HOME}/.pi/agent/auth.json" 2>/dev/null || echo "")"
+    source_path="${HOME}/.pi/agent/auth.json"
+    tmpauth=""
+    if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
+      tmpauth="$(mktemp -d)"
+      cp "$resolved" "$tmpauth/auth.json"
+      source_path="$tmpauth/auth.json"
+      trap 'rm -rf "$tmpdir" "$tmpauth"' EXIT
+    fi
+    podman run --rm -v "${vol_name}:/data" -v "$source_path:/seed/auth.json:ro" \
+      busybox cp /seed/auth.json /data/auth.json
+    # Enforce 0600 — pi creates it this way; keep parity.
+    podman run --rm -v "${vol_name}:/data" busybox chmod 600 /data/auth.json
+  fi
+fi
 
-# Fallback: if the network inspect doesn't return a gateway, use the
-# well-known gvproxy host IP for macOS Podman machines.
-# if [[ -z "$host_gw_ip" ]]; then
-#     host_gw_ip="192.168.127.254"
-# fi
 # On macOS, Podman runs in a VM behind gvproxy, which exposes the host at
 # 192.168.127.254. The `podman network inspect ... podman` gateway is the
 # in-VM bridge subnet gateway (e.g. 10.88.0.1) and is NOT the host, so we
@@ -278,7 +278,7 @@ podman run --rm
 )
 
 # Pass through API keys that are set on the host.
-for key in ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY DEEPSEEK_API_KEY; do
+for key in ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY DEEPSEEK_API_KEY MISTRAL_API_KEY; do
     if [[ -n "${!key:-}" ]]; then
         run_cmd+=( --env "$key" )
     fi
