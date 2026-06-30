@@ -4,7 +4,8 @@ set -euo pipefail
 # Pi — Start the containerized Pi agent, following official containerization guidance.
 
 # SCRIPT_DIR points to the store path where pi.sh related files live.
-SCRIPT_DIR=/Users/eric/PetProjects/pi-sandbox
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+pi_agent_version="${PI_AGENT_VERSION:-}"
 
 WORKSPACE_DIR="${WORKSPACE:-$(pwd)}"
 case "$WORKSPACE_DIR" in
@@ -13,6 +14,9 @@ case "$WORKSPACE_DIR" in
 esac
 export WORKSPACE="$WORKSPACE_DIR"
 
+declare -a TMPS=()
+trap 'rm -rf "${TMPS[@]:-}" 2>/dev/null' EXIT
+
 sandbox="${PI_SANDBOX:-0}"
 rebuild=0
 no_cache=0
@@ -20,7 +24,7 @@ pi_args=()
 
 usage() {
 cat <<'EOF'
-Usage: pish [OPTIONS] [-- PI_ARGS ...]
+Usage: pi.sh [OPTIONS] [-- PI_ARGS ...]
 
 Run the pi agent harness inside a Podman container, with the current
 directory (or $WORKSPACE) mounted at /workspace.
@@ -31,29 +35,36 @@ Options:
 --no-sandbox          Disable sandbox restrictions (default)
 --rebuild             Rebuild the pi-agent image before running
 --rebuild-full        Rebuild from scratch (no cache) before running
+--version VER         Pin the pi agent version (e.g. 0.79.0) for --rebuild
 
 Environment:
 WORKSPACE             Host directory to mount at /workspace (default: $PWD)
 PI_SANDBOX            Set to 1 to enable sandbox by default (same as --sandbox)
+PI_AGENT_VERSION      Pin the pi agent version for --rebuild (same as --version)
 ANTHROPIC_API_KEY     Passed through to the container if set
 OPENAI_API_KEY        Passed through to the container if set
 GEMINI_API_KEY        Passed through to the container if set
 DEEPSEEK_API_KEY      Passed through to the container if set
-MISTRAL_API_KEY      Passed through to the container if set
+MISTRAL_API_KEY       Passed through to the container if set
 
 Files:
-~/.pi/agent/models.json  Seeded into the pi-agent-home volume on first run
+~/.pi/agent/models.json    Seeded into the pi-agent-home volume on first run
+~/.pi/agent/settings.json  Seeded into the pi-agent-home volume on first run
+~/.pi/agent/skills         Seeded into the pi-agent-home volume on first run
+~/.pi/agent/prompts        Seeded into the pi-agent-home volume on first run
+~/.pi/agent/auth.json      Seeded into the pi-agent-home volume on first run
 
 Any arguments after the options are forwarded to pi itself. To pass flags
-that start with -- to pi, place them after a literal -- (not yet enforced;
-currently all unknown args are forwarded to pi).
+that start with `--` to pi, place them after a literal `--`.
 
 Examples:
-pish                          # start pi interactively
-pish --rebuild                # rebuild image, then start pi
-pish --rebuild-full           # no-cache rebuild, then start pi
-pish --sandbox                # start pi with sandbox restrictions
-pish -- model-name            # start pi with a specific model
+bash pi.sh                            # start pi interactively
+bash pi.sh --rebuild                  # rebuild image, then start pi
+bash pi.sh --rebuild-full             # no-cache rebuild, then start pi
+bash pi.sh --rebuild --version 0.79.0 # rebuild using `pi` version 0.79.0
+bash pi.sh --sandbox                  # start pi with sandbox restrictions
+bash pi.sh -- model-name              # start pi with a specific model
+
 
 The container reaches host-side services via host.containers.internal
 (resolved to the Podman gvproxy address on macOS).
@@ -61,26 +72,41 @@ EOF
 }
 
 while (($#)); do
-case "$1" in
-    -h|--help)    usage; exit 0 ;;
-    --sandbox)    sandbox=1 ;;
-    --no-sandbox) sandbox=0 ;;
-    --rebuild)      rebuild=1 ;;
-    --rebuild-full) rebuild=1; no_cache=1 ;;
-    -*)            echo "pish: unknown option '$1' (try --help)" >&2; exit 1 ;;
-    *)             pi_args+=("$1") ;;
-esac
-shift
+    case "$1" in
+        -h|--help)    usage; exit 0 ;;
+        --sandbox)    sandbox=1 ;;
+        --no-sandbox) sandbox=0 ;;
+        --rebuild)      rebuild=1 ;;
+        --rebuild-full) rebuild=1; no_cache=1 ;;
+        --version)
+            shift
+            [[ $# -gt 0 ]] || { echo "pi.sh: --version requires a value" >&2; exit 1; }
+            pi_agent_version="$1"
+            ;;
+        --) shift; while (($#)); do pi_args+=("$1"); shift; done; break ;;
+        -*)            echo "pi.sh: unknown option '$1' (try --help)" >&2; exit 1 ;;
+        *)             pi_args+=("$1") ;;
+    esac
+    shift
 done
 
 project_name="pish"
 vol_name="${project_name}_pi-agent-home"
 
+
 # ── Rebuild step (if requested) ──────────────────────────────
+
+if [[ -n "$pi_agent_version" && "$rebuild" == "0" ]]; then
+    echo "pish: --version has no effect without --rebuild (the existing image won't change)" >&2
+fi
+
 if [[ "$rebuild" == "1" ]]; then
     build_cmd=( podman build )
     if [[ "$no_cache" == "1" ]]; then
         build_cmd+=( --no-cache )
+    fi
+    if [[ -n "$pi_agent_version" ]]; then
+        build_cmd+=( --build-arg "PI_AGENT_VERSION=${pi_agent_version}" )
     fi
     build_cmd+=( -t pi-agent:latest -f "$SCRIPT_DIR/Dockerfile" "$SCRIPT_DIR" )
     echo "Rebuilding pi image (no-cache=$no_cache)..."
@@ -91,130 +117,85 @@ fi
 repo_slug="$(basename -- "$WORKSPACE_DIR" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
 repo_slug="${repo_slug:-workspace}"
 [[ "$repo_slug" =~ ^[a-zA-Z0-9] ]] || repo_slug="w$repo_slug"
+repo_slug="${repo_slug:0:50}"
 container_name="pi-${repo_slug}-$$"
 
-api_key_args=()
-for key in ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY DEEPSEEK_API_KEY; do
-    api_key_args+=( -e "$key" )
-done
-
-# Seed models.json into the named volume on first run.
-if [[ -f "${HOME}/.pi/agent/models.json" ]]; then
-
-if ! podman volume inspect "${vol_name}" >/dev/null 2>&1 || \
-    ! podman run --rm -v "${vol_name}:/data" busybox test -f /data/models.json 2>/dev/null; then
+seed_file() {
+    local rel="$1" dest="$2" mode="${3:-}"
+    local host="${HOME}/.pi/agent/${rel}"
     
-    # Resolve symlinks — the file may point into /nix/store, which Docker
-    # Desktop can't bind-mount by default.
-    resolved="$(readlink -f "${HOME}/.pi/agent/models.json" 2>/dev/null || echo "")"
-    source_path="${HOME}/.pi/agent/models.json"
-
+    [[ -f "$host" ]] || return 0
+    
+    if podman run --rm \
+        -v "${vol_name}:/data" \
+        busybox test -f "/data/${dest}" 2>/dev/null; then 
+        return 0
+    fi
+    
+    local resolved tmpdir source_path="$host"
+    resolved="$(readlink -f "$host" 2>/dev/null || echo "")"
+    
     if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
-    # Copy to a Docker-shareable temp location.
-    tmpdir="$(mktemp -d)"
-    cp "$resolved" "$tmpdir/models.json"
-    source_path="$tmpdir/models.json"
-    trap 'rm -rf "$tmpdir"' EXIT
-    echo "Seeding models.json (resolved from Nix store) into pi-agent-home volume..."
+        tmpdir="$(mktemp -d)"; TMPS+=("$tmpdir")
+        cp "$resolved" "$tmpdir/${dest}"
+        source_path="$tmpdir/${dest}"
+        echo "Seeding ${rel} (resolved from Nix store)..."
     else
-    echo "Seeding models.json into pi-agent-home volume..."
+        echo "Seeding ${rel}..."
     fi
     
     podman run --rm \
-    -v "${vol_name}:/data" \
-    -v "$source_path:/seed/models.json:ro" \
-    busybox cp /seed/models.json /data/models.json
-fi
-fi
-
-# Seed settings.json into the named volume on first run.
-if [[ -f "${HOME}/.pi/agent/settings.json" ]]; then
-
-if ! podman volume inspect "${vol_name}" >/dev/null 2>&1 || \
-    ! podman run --rm -v "${vol_name}:/data" busybox test -f /data/settings.json 2>/dev/null; then
+        -v "${vol_name}:/data" \
+        -v "${source_path}:/seed/${dest}:ro" \
+        busybox cp "/seed/${dest}" "/data/${dest}" \
+        || { echo "Seeding failed" >&2; exit 1; }
     
-    # Resolve symlinks — the file may point into /nix/store, which Docker
-    # Desktop can't bind-mount by default.
-    resolved="$(readlink -f "${HOME}/.pi/agent/settings.json" 2>/dev/null || echo "")"
-    source_path="${HOME}/.pi/agent/settings.json"
-
-    if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
-    # Copy to a Docker-shareable temp location.
-    tmpdir="$(mktemp -d)"
-    cp "$resolved" "$tmpdir/settings.json"
-    source_path="$tmpdir/settings.json"
-    trap 'rm -rf "$tmpdir"' EXIT
-    echo "Seeding settings.json (resolved from Nix store) into pi-agent-home volume..."
-    else
-    echo "Seeding settings.json into pi-agent-home volume..."
+    if [[ -n "$mode" ]]; then
+        podman run --rm \
+            -v "${vol_name}:/data" \
+            busybox chmod "$mode" "/data/${dest}"
     fi
     
-    podman run --rm \
-    -v "${vol_name}:/data" \
-    -v "$source_path:/seed/settings.json:ro" \
-    busybox cp /seed/settings.json /data/settings.json
-fi
-fi
+}
 
-# Seed skills directory into the volume if it exists on the host.
-if [[ -d "${HOME}/.pi/agent/skills" ]]; then
-
-# (Re)seed skills if the volume lacks a skills/ dir. Unlike models.json,
-# skills are a directory tree, so we copy the whole tree each time the
-# volume is missing it. To force a re-seed after editing skills, run
-# `pish --rebuild-full` (or delete the volume: podman volume rm <vol>).
-if ! podman run --rm -v "${vol_name}:/data" busybox test -d /data/skills 2>/dev/null; then
-    resolved="$(readlink -f "${HOME}/.pi/agent/skills" 2>/dev/null || echo "")"
-    source_path="${HOME}/.pi/agent/skills"
-    tmpdir2=""
-
-    if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
-    tmpdir2="$(mktemp -d)"
-    cp -R "$resolved" "$tmpdir2/skills"
-    source_path="$tmpdir2/skills"
-    # Merge with the existing trap without overwriting it.
-    trap 'rm -rf "$tmpdir" "$tmpdir2"' EXIT
-    echo "Seeding skills (resolved from Nix store) into pi-agent-home volume..."
-    else
-    echo "Seeding skills into pi-agent-home volume..."
+seed_dir() {
+    local rel="$1" dest="$2"
+    local host="${HOME}/.pi/agent/${rel}"
+    
+    [[ -d "$host" ]] || return 0
+    
+    if podman run --rm \
+        -v "${vol_name}:/data" \
+        busybox test -d "/data/${dest}" 2>/dev/null; then
+        return 0
     fi
 
-    podman run --rm \
-    -v "${vol_name}:/data" \
-    -v "$source_path:/seed/skills:ro" \
-    busybox sh -c 'cp -R /seed/skills /data/skills'
-fi
-fi
-
-# Seed prompts directory into the volume if it exists on the host.
-if [[ -d "${HOME}/.pi/agent/prompts" ]]; then
-
-# (Re)seed prompts if the volume lacks a prompts/ dir. Unlike models.json,
-# prompts are a directory tree, so we copy the whole tree each time the
-# volume is missing it. To force a re-seed after editing prompts, run
-# `pish --rebuild-full` (or delete the volume: podman volume rm <vol>).
-if ! podman run --rm -v "${vol_name}:/data" busybox test -d /data/prompts 2>/dev/null; then
-    resolved="$(readlink -f "${HOME}/.pi/agent/prompts" 2>/dev/null || echo "")"
-    source_path="${HOME}/.pi/agent/prompts"
-    tmpdir2=""
-
+    local resolved tmpdir source_path="$host"
+    resolved="$(readlink -f "$host" 2>/dev/null || echo "")"
+    
     if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
-    tmpdir2="$(mktemp -d)"
-    cp -R "$resolved" "$tmpdir2/prompts"
-    source_path="$tmpdir2/prompts"
-    # Merge with the existing trap without overwriting it.
-    trap 'rm -rf "$tmpdir" "$tmpdir2"' EXIT
-    echo "Seeding prompts (resolved from Nix store) into pi-agent-home volume..."
+        tmpdir="$(mktemp -d)"; TMPS+=("$tmpdir")
+        cp -R "$resolved" "$tmpdir/${dest}"
+        source_path="$tmpdir/${dest}"
+        echo "Seeding ${rel}/ (resolved from Nix store)..."
     else
-    echo "Seeding prompts into pi-agent-home volume..."
+        echo "Seeding ${rel}/..."
     fi
-
     podman run --rm \
-    -v "${vol_name}:/data" \
-    -v "$source_path:/seed/prompts:ro" \
-    busybox sh -c 'cp -R /seed/prompts /data/prompts'
-fi
-fi
+        -v "${vol_name}:/data" \
+        -v "${source_path}:/seed/${dest}:ro" \
+        busybox sh -c "cp -R /seed/${dest} /data/${dest}" || { echo "Seeding failed" >&2; exit 1; }
+}
+
+
+# Seed models.json, settings.json and auth.json into the named volume on first run.
+seed_file models.json models.json
+seed_file settings.json settings.json
+seed_file auth.json auth.json 600
+
+# Seed skills and prompts directories into the named volume on first run.
+seed_dir skills skills
+seed_dir prompts prompts
 
 # Seed context7 into the volume (idempotent via marker file).
 # Mirrors home.nix's context7.nix activation: run `pi install` into the
@@ -237,31 +218,15 @@ if ! podman run --rm -v "${vol_name}:/data" busybox test -f /data/.context7-inst
 
 fi
 
-# Seed auth.json (references only — real keys come via env vars).
-if [[ -f "${HOME}/.pi/agent/auth.json" ]]; then
-  vol_name="${project_name}_pi-agent-home"
-  if ! podman run --rm -v "${vol_name}:/data" busybox test -f /data/auth.json 2>/dev/null; then
-    resolved="$(readlink -f "${HOME}/.pi/agent/auth.json" 2>/dev/null || echo "")"
-    source_path="${HOME}/.pi/agent/auth.json"
-    tmpauth=""
-    if [[ -n "$resolved" && "$resolved" == /nix/store/* ]]; then
-      tmpauth="$(mktemp -d)"
-      cp "$resolved" "$tmpauth/auth.json"
-      source_path="$tmpauth/auth.json"
-      trap 'rm -rf "$tmpdir" "$tmpauth"' EXIT
-    fi
-    podman run --rm -v "${vol_name}:/data" -v "$source_path:/seed/auth.json:ro" \
-      busybox cp /seed/auth.json /data/auth.json
-    # Enforce 0600 — pi creates it this way; keep parity.
-    podman run --rm -v "${vol_name}:/data" busybox chmod 600 /data/auth.json
-  fi
-fi
-
 # On macOS, Podman runs in a VM behind gvproxy, which exposes the host at
 # 192.168.127.254. The `podman network inspect ... podman` gateway is the
 # in-VM bridge subnet gateway (e.g. 10.88.0.1) and is NOT the host, so we
 # must not use it on macOS.
-host_gw_ip="192.168.127.254"
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    host_gw_ip="192.168.127.254"
+else
+    host_gw_ip="host-gateway"   # resolved by podman/docker at runtime
+fi
 
 run_cmd=(
 podman run --rm
@@ -287,11 +252,23 @@ done
 # Sandbox-specific restrictions.
 if [[ "$sandbox" == "1" ]]; then
     run_cmd+=(
-        --cap-drop ALL
-        --security-opt no-new-privileges:true
+        "--cap-drop" "ALL"
+        "--security-opt" "no-new-privileges:true"
+        "--read-only"
+        "--tmpfs" "/tmp:rw,size=64m,mode=1777"
+        "--tmpfs" "/root/.cache:rw,size=128m"
+        "--security-opt" "mask=/proc/kallsyms:/proc/asound:/proc/scsi"
+        "--security-opt" "proc-opts=noexec,nodev,nosuid"
+        "--pids-limit" "256"
+        "--memory" "2g"
+        "--cpus" "2"
+        "--ulimit" "nofile=4096:8192"    # max open file descriptors
+        "--ulimit" "nproc=256:512"       # max processes (reinforces --pids-limit)
+        "--ulimit" "core=0:0"            # no core dumps (prevents sensitive data leakage)
     )
-    # For network isolation, replace --add-host with a restricted --network.
-    # Currently --add-host is kept so local model servers remain reachable.
+    # Network: kept on default bridge with --add-host for llama-swap.
+    # --sandbox provides capability/filesystem/resource isolation,
+    # not network egress filtering.
 fi
 
 run_cmd+=( pi-agent:latest )
