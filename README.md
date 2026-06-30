@@ -1,6 +1,6 @@
 # `pi.sh` - a pi shell-wrapped sandbox
 
-> Wraps the `pi` agent harness in a podman container using a bash script such that it can talk to a `llama-swap` process running on bare metal and external LLM API providers like mistral.
+> Based on Vicki Boykis' [blog post](https://vickiboykis.com/2026/06/15/running-local-models-is-good-now/). Wraps the `pi` agent harness in a podman container using a bash script such that it can talk to a `llama-swap` process running on bare metal and external LLM API providers like mistral.
 
 ## Requirements
 

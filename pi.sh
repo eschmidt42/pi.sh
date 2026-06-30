@@ -235,8 +235,6 @@ podman run --rm
     --volume "$WORKSPACE_DIR:/workspace"
     --volume "${vol_name}:/root/.pi/agent"
     --env PI_CODING_AGENT_DIR=/root/.pi/agent
-    # --add-host "host.docker.internal:host-gateway"
-    # --network "pasta:--map-gw"
     --add-host "host.docker.internal:$host_gw_ip"
     --add-host "host.containers.internal:$host_gw_ip"
     --workdir /workspace
