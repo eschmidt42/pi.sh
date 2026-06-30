@@ -154,6 +154,14 @@ Then, in this repo, the full command would look something like
 MISTRAL_API_KEY="$(security find-generic-password -a "$USER" -s MISTRAL_API_KEY -w 2>/dev/null)" bash ./pi.sh
 ```
 
+for mistral in particular or for openrouter
+
+```bash
+OPENROUTER_API_KEY="$(security find-generic-password -a "$USER" -s OPENROUTER_API_KEY -w 2>/dev/null)" bash ./pi.sh
+```
+
+You may pass multiple keys of course.
+
 Full list of supported keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`.
 
 You may want to define an alias or such though. ;-)

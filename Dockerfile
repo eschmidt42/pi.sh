@@ -5,7 +5,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends bash ca-certificates git ripgrep fd-find \
   && ln -s "$(which fdfind)" /usr/local/bin/fd \
   && rm -rf /var/lib/apt/lists/*
-ARG PI_AGENT_VERSION=0.78.0
+ARG PI_AGENT_VERSION=0.80.2
 RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_AGENT_VERSION}
 
 WORKDIR /workspace

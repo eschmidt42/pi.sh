@@ -46,6 +46,7 @@ OPENAI_API_KEY        Passed through to the container if set
 GEMINI_API_KEY        Passed through to the container if set
 DEEPSEEK_API_KEY      Passed through to the container if set
 MISTRAL_API_KEY       Passed through to the container if set
+OPENROUTER_API_KEY    Passed through to the container if set
 
 Files:
 ~/.pi/agent/models.json    Seeded into the pi-agent-home volume on first run
@@ -241,7 +242,7 @@ podman run --rm
 )
 
 # Pass through API keys that are set on the host.
-for key in ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY DEEPSEEK_API_KEY MISTRAL_API_KEY; do
+for key in ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY DEEPSEEK_API_KEY MISTRAL_API_KEY OPENROUTER_API_KEY; do
     if [[ -n "${!key:-}" ]]; then
         run_cmd+=( --env "$key" )
     fi

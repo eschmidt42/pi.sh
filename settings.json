@@ -2,7 +2,7 @@
   "defaultModel": "gemma-4-31b",
   "defaultProvider": "llamaswap",
   "defaultThinkingLevel": "medium",
-  "lastChangelogVersion": "0.78.0",
+  "lastChangelogVersion": "0.80.2",
   "packages": [
     "npm:@upstash/context7-pi"
   ],
