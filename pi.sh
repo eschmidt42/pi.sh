@@ -20,6 +20,7 @@ trap 'rm -rf "${TMPS[@]:-}" 2>/dev/null' EXIT
 sandbox="${PI_SANDBOX:-0}"
 rebuild=0
 no_cache=0
+version_set=0
 pi_args=()
 
 usage() {
@@ -83,6 +84,7 @@ while (($#)); do
             shift
             [[ $# -gt 0 ]] || { echo "pi.sh: --version requires a value" >&2; exit 1; }
             pi_agent_version="$1"
+            version_set=1
             ;;
         --) shift; while (($#)); do pi_args+=("$1"); shift; done; break ;;
         -*)            echo "pi.sh: unknown option '$1' (try --help)" >&2; exit 1 ;;
@@ -97,7 +99,7 @@ vol_name="${project_name}_pi-agent-home"
 
 # ── Rebuild step (if requested) ──────────────────────────────
 
-if [[ -n "$pi_agent_version" && "$rebuild" == "0" ]]; then
+if [[ "$version_set" == "1" && "$rebuild" == "0" ]]; then
     echo "pish: --version has no effect without --rebuild (the existing image won't change)" >&2
 fi
 
